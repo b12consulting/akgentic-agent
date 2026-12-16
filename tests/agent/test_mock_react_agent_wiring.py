@@ -67,7 +67,8 @@ def test_mock_react_agent_when_env_set(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "akgentic.llm.loadtest", fake_loadtest)
 
     agent = _make_agent()
-    config = ReactAgentConfig()  # model_cfg.model defaults to "gpt-5.2"
+    config = ReactAgentConfig()
+    original = config.model_cfg.model
     result = agent._build_react_agent(config, [], [], [])
 
     assert isinstance(result, _FakeMockReactAgent)
@@ -77,7 +78,7 @@ def test_mock_react_agent_when_env_set(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(mock_cfg, ReactAgentConfig)
     assert mock_cfg.model_cfg.model == "/tmp/sandpile-research.yaml"
     # ...while the original config is untouched.
-    assert config.model_cfg.model == "gpt-5.2"
+    assert config.model_cfg.model == original
 
 
 def test_blank_env_falls_back_to_real(monkeypatch: pytest.MonkeyPatch) -> None:

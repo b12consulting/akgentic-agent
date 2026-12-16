@@ -11,8 +11,8 @@ answers to can only be skipped. This module acts while the run is still open.
   unreachable. ``BaseAgent`` mounts one for ``StructuredOutput``; an agent routing another
   shape mounts its own with a different recipient extractor.
 
-A split or unreadable ``StructuredOutput`` is handled upstream, by akgentic-llm's
-``MergeableOutputCapability``, which ``StructuredOutput`` opts into.
+An unreadable ``StructuredOutput`` is handled upstream, by akgentic-llm's
+``WordedRetryCapability``, which ``StructuredOutput`` opts into.
 
 The check stands down whenever the run could not honour a retry, and routing then skips
 what is still unreachable. It never fails a run that would otherwise succeed.
@@ -190,10 +190,10 @@ def can_retry(ctx: RunContext[Any]) -> bool:
     """Whether a ``ModelRetry`` raised now would get another model request.
 
     Two ways it would not. With the output retries spent, the run ends in
-    ``UnexpectedModelBehavior``. With the run's request limit reached — always the
-    case in akgentic-llm's tool-free conclusion, which allows one request — it ends
-    in a usage-limit error. Either would turn an answer that can still be delivered
-    in part into a failed turn.
+    ``UnexpectedModelBehavior``. With the run's request limit reached — the case on
+    the second request of akgentic-llm's tool-free conclusion, which allows two — it
+    ends in a usage-limit error. Either would turn an answer that can still be
+    delivered in part into a failed turn.
 
     Args:
         ctx: The run context.

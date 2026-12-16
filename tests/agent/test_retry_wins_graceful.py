@@ -1,13 +1,14 @@
 """Pins pydantic-ai v2's *retry-wins* invariant on this package's own operating shape.
 
-Story 16-2 (Epic 16, ADR-009). This is the only test in `akgentic-agent` that drives a
-real pydantic-ai run graph, which is deliberate: the behaviour under test belongs to
-pydantic-ai's graph, so a double that fakes the outcome would assert what the author
-*believes* v2 does rather than what it actually does.
+Story 16-2 (Epic 16, ADR-009). This test drives a real pydantic-ai run graph, which is
+deliberate: the behaviour under test belongs to pydantic-ai's graph, so a double that
+fakes the outcome would assert what the author *believes* v2 does rather than what it
+actually does.
 
 The exposure
 ------------
-v2 added a retry-wins invariant to ``end_strategy="exhaustive"``. When a function tool
+v2 added a retry-wins invariant to ``end_strategy="exhaustive"``, and it holds under
+``"graceful"`` too, which walks the calls in emission order. When a function tool
 produces a ``RetryPromptPart`` (from ``ModelRetry`` or arg-validation failure) in the
 same round as an *already-successful* output tool call, the output is suppressed and the
 run stays open for a further model turn. The pinned v1.107.0 baseline
@@ -26,8 +27,9 @@ All three ingredients are defaults on every routing turn:
 
 * tools that raise ``ModelRetry`` by design — ``ToolFactory(..., retry_exception=ModelRetry)``
   in ``BaseAgent.on_start``; ``hire_member`` raises it on an unknown role;
-* ``end_strategy="exhaustive"`` — the ``RuntimeConfig`` default, forwarded verbatim by
+* ``end_strategy="graceful"`` — the ``RuntimeConfig`` default, forwarded verbatim by
   ``AgentConfig`` into ``ReactAgentConfig`` (asserted below as an explicit precondition);
+  only ``"early"`` lets the first output win;
 * a ``StructuredOutput`` output tool — ``act()`` always runs against that static schema.
 
 Cost of the extra turn
@@ -118,34 +120,32 @@ def _structured_output_args(
     }
 
 
-class TestRetryWinsUnderExhaustiveStrategy:
-    """The `ModelRetry` x `end_strategy='exhaustive'` interaction, end-to-end."""
+class TestRetryWinsUnderTheDefaultStrategy:
+    """The `ModelRetry` x default `end_strategy='graceful'` interaction, end-to-end."""
 
     def test_function_tool_retry_forces_a_second_turn_and_that_output_is_routed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A retrying function tool suppresses a concurrent output; turn 2's output routes.
 
-        The provider is `google-gla` **on purpose**. `get_output_type()` returns
-        `NativeOutput[T]` for OpenAI/Azure/Anthropic and the raw type otherwise; only the
-        raw-type path makes the output a discrete output *tool call*, which is what this
-        scenario needs. Under a native provider there is no output `ToolCallPart` to
-        suppress, the scenario cannot be constructed at all, and the test would silently
-        degrade into one that proves nothing. The API key is never dereferenced —
-        `FunctionModel` replaces the model before any run happens.
+        The provider is `google-gla`. Every route serves the output as a call to the output
+        tool, so any provider makes the output a discrete `ToolCallPart` this scenario can
+        suppress; `google-gla` is kept only because it has always been this spec's route.
+        The API key is never dereferenced — `FunctionModel` replaces the model before any
+        run happens.
         """
         monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
 
         # Precondition, asserted rather than assumed: if this default ever moves, the
         # exposure changes shape and this test must be revisited, not silently pass.
-        assert AgentConfig().runtime_cfg.end_strategy == "exhaustive"
+        assert AgentConfig().runtime_cfg.end_strategy == "graceful"
 
         agent = _make_minimal_agent()
 
         react_config = ReactAgentConfig(
             model_cfg=ModelConfig(provider="google-gla", model="gemini-2.0-flash"),
         )
-        assert react_config.runtime_cfg.end_strategy == "exhaustive"
+        assert react_config.runtime_cfg.end_strategy == "graceful"
 
         react_agent = ReactAgent(config=react_config, deps_type=BaseAgent)
         agent._react_agent = react_agent  # type: ignore[attr-defined]

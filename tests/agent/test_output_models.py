@@ -210,8 +210,8 @@ class TestStructuredOutputModel:
         assert len(output.messages) == 1
         assert output.messages[0].message_type == "instruction"
 
-    def test_the_mergeable_base_adds_nothing_to_the_schema_the_model_reads(self) -> None:
-        """``MergeableOutput`` is behaviour only: the schema is the one a plain model has."""
+    def test_the_worded_retry_base_adds_nothing_to_the_schema_the_model_reads(self) -> None:
+        """``WordedRetryOutput`` is behaviour only: the schema is the one a plain model has."""
         plain = create_model(
             "StructuredOutput",
             __doc__=StructuredOutput.__doc__,

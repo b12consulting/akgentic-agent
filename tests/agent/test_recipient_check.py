@@ -1,15 +1,14 @@
 """The recipient check: an unreachable recipient is sent back inside the run.
 
-``StructuredOutput``'s half of akgentic-llm's ``MergeableOutput`` is pinned here too, with
-two real runs showing a split reply merged and an unreadable one told nothing was sent.
+``StructuredOutput``'s half of akgentic-llm's ``WordedRetryOutput`` is pinned here too, with
+a real run showing an unreadable reply told nothing was sent.
 
 Unit specs pin the directory, the extractor and every stand-down rule. The
 end-to-end specs drive a real pydantic-ai run graph with a scripted model, because
 what is under test — a ``ModelRetry`` from ``after_output_validate`` reaching the
-model, and the run surviving when no retry is left — belongs to that graph. The
-graph keeps two retry budgets, one per output path (an output tool, or native
-text), and akgentic-llm's tool-free conclusion allows a single request, so each of
-the three gets a run of its own.
+model, and the run surviving when no retry is left — belongs to that graph. Every
+route serves the answer as one call to the output tool, and akgentic-llm's tool-free
+conclusion runs under a request limit of its own, so it gets a run of its own.
 """
 
 import asyncio
@@ -22,15 +21,22 @@ from unittest.mock import MagicMock
 
 import pytest
 from akgentic.core import ActorAddress, AgentCard
-from akgentic.llm import ModelConfig, ReactAgent, ReactAgentConfig, RuntimeConfig
+from akgentic.llm import (
+    OUTPUT_TOOL_NAME,
+    ModelConfig,
+    ReactAgent,
+    ReactAgentConfig,
+    RuntimeConfig,
+    WordedRetryOutput,
+)
 from pydantic import ValidationError
 from pydantic_ai import ModelRetry
 from pydantic_ai.messages import (
     ModelMessage,
     ModelResponse,
     RetryPromptPart,
-    TextPart,
     ToolCallPart,
+    ToolReturnPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import UsageLimits
@@ -216,56 +222,23 @@ def _parse_error(raw: str = '{"messages": []}Done.') -> ValidationError:
 
 
 class TestTheSchemasHalf:
-    """What ``StructuredOutput`` hands akgentic-llm's ``MergeableOutputCapability``."""
+    """What ``StructuredOutput`` hands akgentic-llm's ``WordedRetryCapability``."""
 
-    def test_a_merge_keeps_every_message_in_the_order_written(self) -> None:
-        first = StructuredOutput(messages=[_request("@Expert")])
-        second = StructuredOutput(messages=[_request("@Human"), _request("@Manager")])
+    def test_it_is_a_worded_retry_output_with_no_merge(self) -> None:
+        assert issubclass(StructuredOutput, WordedRetryOutput)
+        assert "merge" not in vars(StructuredOutput)
 
-        merged = StructuredOutput.merge([first, second])
+    def test_the_retry_says_nothing_was_sent_and_asks_for_one_output_tool_call(self) -> None:
+        text = StructuredOutput.unreadable_output_error(_parse_error())
+        lines = text.splitlines()
 
-        assert [request.recipient for request in merged.messages] == [
-            "@Expert",
-            "@Human",
-            "@Manager",
-        ]
-
-    def test_a_merge_sends_a_repeated_message_once_where_it_first_appeared(self) -> None:
-        first = StructuredOutput(messages=[_request("@Expert"), _request("@Human")])
-        second = StructuredOutput(messages=[_request("@Expert"), _request("@Manager")])
-
-        merged = StructuredOutput.merge([first, second])
-
-        assert [request.recipient for request in merged.messages] == [
-            "@Expert",
-            "@Human",
-            "@Manager",
-        ]
-
-    def test_a_merge_keeps_messages_that_differ_in_any_one_field(self) -> None:
-        base = _request("@Expert")
-        variants = [
-            base.model_copy(update={"message_type": "instruction"}),
-            base.model_copy(update={"message": "what is y?"}),
-            base.model_copy(update={"message": "What is x?"}),
-            base.model_copy(update={"message": "what is x? "}),
-            base.model_copy(update={"recipient": "@expert"}),
-            base.model_copy(update={"recipient": "@Expert "}),
-            base.model_copy(update={"recipient": "Expert"}),
-        ]
-
-        merged = StructuredOutput.merge(
-            [StructuredOutput(messages=[base]), StructuredOutput(messages=variants)]
+        assert lines[0] == (
+            "Nothing was sent: your reply could not be read, so none of its messages reached "
+            "anyone."
         )
-
-        assert merged.messages == [base, *variants]
-
-    def test_the_retry_says_nothing_was_sent_and_names_the_parse_error(self) -> None:
-        lines = StructuredOutput.unreadable_output_error(_parse_error()).splitlines()
-
-        assert lines[0].startswith("Nothing was sent:")
         assert lines[1].startswith("- Invalid JSON: trailing characters")
-        assert lines[2].startswith('Resend every message of this turn as items of ONE "messages"')
+        assert OUTPUT_TOOL_NAME in lines[-1]
+        assert "JSON object" not in text
 
     def test_a_field_error_is_located(self) -> None:
         text = StructuredOutput.unreadable_output_error(
@@ -378,69 +351,65 @@ class TestTheAgentsDirectory:
         assert "you cannot hire in this team" in directory.correction(["Developer"])
 
 
-def _output_call(info: AgentInfo, recipient: str, call_id: str) -> ModelResponse:
-    args = {"messages": [{"message_type": "request", "message": "hi", "recipient": recipient}]}
+def _messages(recipient: str) -> dict[str, list[dict[str, str]]]:
+    return {"messages": [{"message_type": "request", "message": "hi", "recipient": recipient}]}
+
+
+def _output_call(
+    info: AgentInfo, recipient: str, call_id: str, *, args: str | None = None
+) -> ModelResponse:
+    """One call to the output tool, naming ``recipient`` unless raw ``args`` are given."""
     return ModelResponse(
-        parts=[ToolCallPart(tool_name=info.output_tools[0].name, args=args, tool_call_id=call_id)]
+        parts=[
+            ToolCallPart(
+                tool_name=info.output_tools[0].name,
+                args=_messages(recipient) if args is None else args,
+                tool_call_id=call_id,
+            )
+        ]
     )
 
 
-def _react_agent(retries: int = 3) -> ReactAgent:
+def _retries(messages: list[ModelMessage]) -> list[str]:
+    """Every retry the model has read so far, in history order.
+
+    pydantic-ai sends a retry of an output tool call as that call's ``ToolReturnPart`` with
+    ``outcome == "retried"``, and any other retry as a ``RetryPromptPart``; both count.
+    """
+    texts: list[str] = []
+    for message in messages:
+        for part in message.parts:
+            if isinstance(part, RetryPromptPart):
+                texts.append(part.model_response())
+            elif isinstance(part, ToolReturnPart) and part.outcome == "retried":
+                texts.append(part.model_response_str(wrap_if_error=False))
+    return texts
+
+
+_ROUTES = pytest.mark.parametrize(
+    ("provider", "model_name", "key_env"),
+    [
+        ("google-gla", "gemini-2.0-flash", "GOOGLE_API_KEY"),
+        ("openai", "gpt-4o", "OPENAI_API_KEY"),
+    ],
+    ids=["non-strict output tool", "strict output tool"],
+)
+
+
+def _react_agent(
+    retries: int = 3, *, provider: str = "google-gla", model_name: str = "gemini-2.0-flash"
+) -> ReactAgent:
     """A ReactAgent with only the recipient check mounted.
 
-    ``google-gla`` makes the output a discrete output tool call, which is what the
-    scripted model answers with; the key is never used, ``FunctionModel`` replaces
-    the model before any request.
+    Every route serves the output as an output tool call, which is what the scripted
+    model answers with; the key is never used, ``FunctionModel`` replaces the model
+    before any request.
     """
     config = ReactAgentConfig(
-        model_cfg=ModelConfig(provider="google-gla", model="gemini-2.0-flash"),
+        model_cfg=ModelConfig(provider=provider, model=model_name),
         runtime_cfg=RuntimeConfig(retries=retries),
     )
     return ReactAgent(config=config, deps_type=BaseAgent, capabilities=[RecipientCheckCapability()])
-
-
-def _reply(recipient: str) -> str:
-    request = {"message_type": "request", "message": "hi", "recipient": recipient}
-    return json.dumps({"messages": [request]})
-
-
-def _native_run(
-    monkeypatch: pytest.MonkeyPatch, *, first: list[str]
-) -> tuple[list[str], list[str]]:
-    """Run and route once on the native text path: ``first`` as text parts, then ``@Expert``.
-
-    Returns:
-        The names the output was routed to, and the retry prompts as the model read them.
-    """
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    agent = _make_agent()
-    config = ReactAgentConfig(
-        model_cfg=ModelConfig(provider="openai", model="gpt-4o"),
-        runtime_cfg=RuntimeConfig(retries=3),
-    )
-    react_agent = ReactAgent(
-        config=config, deps_type=BaseAgent, capabilities=[RecipientCheckCapability()]
-    )
-    agent._react_agent = react_agent  # type: ignore[attr-defined]
-    retry_prompts: list[str] = []
-
-    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        retry_prompts.extend(
-            part.model_response()
-            for message in messages
-            for part in message.parts
-            if isinstance(part, RetryPromptPart)
-        )
-        texts = first if not retry_prompts else [_reply("@Expert")]
-        return ModelResponse(parts=[TextPart(content=text) for text in texts])
-
-    try:
-        with react_agent.pydantic_agent.override(model=FunctionModel(model)):
-            agent._route_output(agent.act(AgentMessage(content="go"), StructuredOutput))
-    finally:
-        react_agent.close()
-    routed = [call.args[0].name for call in agent.send.call_args_list]  # type: ignore[attr-defined]
-    return routed, retry_prompts
 
 
 class TestInARealRun:
@@ -454,12 +423,7 @@ class TestInARealRun:
         retry_prompts: list[str] = []
 
         def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-            retry_prompts.extend(
-                str(part.content)
-                for message in messages
-                for part in message.parts
-                if isinstance(part, RetryPromptPart)
-            )
+            retry_prompts[:] = _retries(messages)
             if not retry_prompts:
                 return _output_call(info, "Expert", "out-1")
             return _output_call(info, "@Expert", "out-2")
@@ -477,19 +441,22 @@ class TestInARealRun:
         routed_to, _ = agent.send.call_args[0]  # type: ignore[attr-defined]
         assert routed_to.name == "@Expert"
 
+    @_ROUTES
     def test_with_no_retry_left_the_run_ends_and_routing_skips(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, provider: str, model_name: str, key_env: str
     ) -> None:
         """A model that never corrects itself costs that message, never the turn."""
-        monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+        monkeypatch.setenv(key_env, "test-key")
         agent = _make_agent()
-        react_agent = _react_agent(retries=1)
+        react_agent = _react_agent(retries=1, provider=provider, model_name=model_name)
         agent._react_agent = react_agent  # type: ignore[attr-defined]
         calls = 0
+        retry_prompts: list[str] = []
 
         def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
             nonlocal calls
             calls += 1
+            retry_prompts[:] = _retries(messages)
             return _output_call(info, "Expert", f"out-{calls}")
 
         try:
@@ -499,75 +466,43 @@ class TestInARealRun:
             react_agent.close()
 
         assert calls == 2  # the first answer, and one retry
+        assert len(retry_prompts) == 1
         assert [r.recipient for r in output.messages] == ["Expert"]
 
-    def test_on_the_native_text_path_no_retry_left_ends_the_run_too(
+    def test_a_split_reply_is_not_merged_and_is_told_nothing_was_sent(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The text path counts the run-wide output budget, not an output tool's."""
+        """Two objects in one output tool call's arguments are unreadable, not merged."""
         monkeypatch.setenv("OPENAI_API_KEY", "test-key")
         agent = _make_agent()
-        config = ReactAgentConfig(
-            model_cfg=ModelConfig(provider="openai", model="gpt-4o"),
-            runtime_cfg=RuntimeConfig(retries=1),
-        )
-        react_agent = ReactAgent(
-            config=config, deps_type=BaseAgent, capabilities=[RecipientCheckCapability()]
-        )
+        react_agent = _react_agent(provider="openai", model_name="gpt-4o")
         agent._react_agent = react_agent  # type: ignore[attr-defined]
-        calls = 0
+        retry_prompts: list[str] = []
+        split = json.dumps(_messages("@Expert")) + json.dumps(_messages("@Human"))
 
         def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-            nonlocal calls
-            calls += 1
-            assert not info.output_tools  # native output: the answer is text
-            args = {"messages": [{"message_type": "request", "message": "hi", "recipient": "X"}]}
-            return ModelResponse(parts=[TextPart(content=json.dumps(args))])
+            retry_prompts[:] = _retries(messages)
+            if not retry_prompts:
+                return _output_call(info, "@Expert", "out-1", args=split)
+            return _output_call(info, "@Expert", "out-2")
 
         try:
             with react_agent.pydantic_agent.override(model=FunctionModel(model)):
-                output = agent.act(AgentMessage(content="go"), StructuredOutput)
+                agent._route_output(agent.act(AgentMessage(content="go"), StructuredOutput))
         finally:
             react_agent.close()
 
-        assert calls == 2  # the first answer, and one retry
-        assert [r.recipient for r in output.messages] == ["X"]
-
-    def test_a_reply_split_in_two_json_objects_is_merged_without_a_retry(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """OpenAI may emit a commentary text part before the final answer; both are joined."""
-        routed, retry_prompts = _native_run(
-            monkeypatch, first=[_reply("@Expert"), _reply("@Human")]
-        )
-
-        assert retry_prompts == []
-        assert routed == ["@Expert", "@Human"]
-
-    def test_a_split_reply_that_repeats_a_message_sends_it_once(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        routed, retry_prompts = _native_run(
-            monkeypatch, first=[_reply("@Expert"), _reply("@Expert")]
-        )
-
-        assert retry_prompts == []
-        assert routed == ["@Expert"]
-
-    def test_an_unmergeable_reply_is_told_nothing_was_sent(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        routed, retry_prompts = _native_run(monkeypatch, first=[_reply("@Expert"), "Done."])
-
         assert len(retry_prompts) == 1
-        assert "Nothing was sent: your reply could not be read" in retry_prompts[0]
+        assert retry_prompts[0].startswith("Nothing was sent:")
         assert "Invalid JSON" in retry_prompts[0]
+        assert OUTPUT_TOOL_NAME in retry_prompts[0]
+        routed = [call.args[0].name for call in agent.send.call_args_list]  # type: ignore[attr-defined]
         assert routed == ["@Expert"]
 
-    def test_the_tool_free_conclusion_is_never_sent_back(
+    def test_the_tool_free_conclusion_is_sent_back_at_most_once(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """akgentic-llm's conclusion allows one request; a retry there would fail the turn."""
+        """The conclusion allows two requests: one retry, then the check stands down."""
         monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
         agent = _make_agent()
         react_agent = _react_agent()
@@ -586,5 +521,27 @@ class TestInARealRun:
         finally:
             react_agent.close()
 
-        assert calls == 1
+        assert calls == 2  # the answer, and one recipient retry
         assert [r.recipient for r in output.messages] == ["Expert"]
+
+    def test_a_correction_in_the_tool_free_conclusion_is_the_output(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+        agent = _make_agent()
+        react_agent = _react_agent()
+
+        def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            if not _retries(messages):
+                return _output_call(info, "Expert", "out-1")
+            return _output_call(info, "@Expert", "out-2")
+
+        try:
+            with react_agent.pydantic_agent.override(model=FunctionModel(model)):
+                output = react_agent.conclude_without_tools_sync(
+                    "Conclude now.", deps=agent, output_type=StructuredOutput
+                )
+        finally:
+            react_agent.close()
+
+        assert [r.recipient for r in output.messages] == ["@Expert"]

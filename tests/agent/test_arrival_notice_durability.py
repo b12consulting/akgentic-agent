@@ -1,6 +1,6 @@
 """Real-chain durability of the mid-run arrival notice (Epic 20, FR4c).
 
-Drives a **real** pydantic-ai run graph — the ``test_retry_wins_exhaustive``
+Drives a **real** pydantic-ai run graph — the ``test_retry_wins_graceful``
 pattern — with the ``MailboxCapability`` wired in as a capability, so the
 delivery path under test is the shipped one: the hook enqueues the notice via
 ``ctx.enqueue(notice, priority="asap")`` and pydantic-ai delivers it into the
@@ -118,7 +118,7 @@ def _pending_message(content: str = "please review", sender_name: str = "@Alice"
 def _make_minimal_agent(mailbox: _MailboxDouble) -> BaseAgent:
     """Construct a BaseAgent without the Pykka actor system.
 
-    Same shape as ``test_retry_wins_exhaustive._make_minimal_agent``, except the
+    Same shape as ``test_retry_wins_graceful._make_minimal_agent``, except the
     mailbox capability observes a mailbox double instead of the agent itself, so
     the test controls what mail is pending during the run.
     """
@@ -180,10 +180,10 @@ def _build_react_agent(
 ) -> ReactAgent:
     """A real ReactAgent carrying the agent's mailbox capability and the recorder.
 
-    The provider is ``google-gla`` on purpose (see ``test_retry_wins_exhaustive``):
-    only the non-native path makes the output a discrete output tool call, which
-    the stub model needs to finalise a turn. The API key is never dereferenced —
-    ``FunctionModel`` replaces the model before any run happens.
+    The provider is ``google-gla``, as in ``test_retry_wins_graceful``: every route
+    makes the output a discrete output tool call, which the stub model needs to
+    finalise a turn. The API key is never dereferenced — ``FunctionModel`` replaces
+    the model before any run happens.
 
     ``extra`` goes *after* the mailbox capability, mirroring what
     ``_assemble_capabilities`` builds for a subclass's ``extra_capabilities()``.
