@@ -6,10 +6,7 @@ in three distinct patterns:
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError
-
-from akgentic.llm import OUTPUT_TOOL_NAME, WordedRetryOutput
-from akgentic.llm.output import error_lines
+from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
 # Reply protocols
@@ -71,8 +68,12 @@ class Request(BaseModel):
     )
 
 
-class StructuredOutput(WordedRetryOutput):
-    """Your whole reply for this turn: exactly one call to this tool, holding a "messages" array."""
+class StructuredOutput(BaseModel):
+    """Your whole reply for this turn: exactly one call to this tool, holding a "messages" array.
+
+    A call whose arguments cannot be read is discarded whole: none of its messages is sent.
+    Send every message again in one corrected call.
+    """
 
     messages: list[Request] = Field(
         default_factory=list,
@@ -85,17 +86,3 @@ class StructuredOutput(WordedRetryOutput):
             "call it a second time, and never make one call per message."
         ),
     )
-
-    @classmethod
-    def unreadable_output_error(cls, error: ValidationError) -> str:
-        """Say that nothing was sent, so the model resends every message, not only the rest."""
-        lines = [
-            "Nothing was sent: your reply could not be read, so none of its messages reached "
-            "anyone."
-        ]
-        lines += error_lines(error)
-        lines.append(
-            'Send every message of this turn again, as items of the "messages" array of ONE '
-            f"call to {OUTPUT_TOOL_NAME}."
-        )
-        return "\n".join(lines)

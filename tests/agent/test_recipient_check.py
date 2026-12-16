@@ -1,7 +1,7 @@
 """The recipient check: an unreachable recipient is sent back inside the run.
 
-``StructuredOutput``'s half of akgentic-llm's ``WordedRetryOutput`` is pinned here too, with
-a real run showing an unreadable reply told nothing was sent.
+A real run also pins what an unreadable reply gets: pydantic-ai's stock retry, with the
+discard rule stated in the output tool's description.
 
 Unit specs pin the directory, the extractor and every stand-down rule. The
 end-to-end specs drive a real pydantic-ai run graph with a scripted model, because
@@ -22,14 +22,11 @@ from unittest.mock import MagicMock
 import pytest
 from akgentic.core import ActorAddress, AgentCard
 from akgentic.llm import (
-    OUTPUT_TOOL_NAME,
     ModelConfig,
     ReactAgent,
     ReactAgentConfig,
     RuntimeConfig,
-    WordedRetryOutput,
 )
-from pydantic import ValidationError
 from pydantic_ai import ModelRetry
 from pydantic_ai.messages import (
     ModelMessage,
@@ -213,40 +210,6 @@ class TestTheCheck:
         output = StructuredOutput(messages=[_request("Expert")])
 
         assert _check(_ctx(_Source(_directory()), **ctx_kwargs), output) is output
-
-
-def _parse_error(raw: str = '{"messages": []}Done.') -> ValidationError:
-    with pytest.raises(ValidationError) as raised:
-        StructuredOutput.model_validate_json(raw)
-    return raised.value
-
-
-class TestTheSchemasHalf:
-    """What ``StructuredOutput`` hands akgentic-llm's ``WordedRetryCapability``."""
-
-    def test_it_is_a_worded_retry_output_with_no_merge(self) -> None:
-        assert issubclass(StructuredOutput, WordedRetryOutput)
-        assert "merge" not in vars(StructuredOutput)
-
-    def test_the_retry_says_nothing_was_sent_and_asks_for_one_output_tool_call(self) -> None:
-        text = StructuredOutput.unreadable_output_error(_parse_error())
-        lines = text.splitlines()
-
-        assert lines[0] == (
-            "Nothing was sent: your reply could not be read, so none of its messages reached "
-            "anyone."
-        )
-        assert lines[1].startswith("- Invalid JSON: trailing characters")
-        assert OUTPUT_TOOL_NAME in lines[-1]
-        assert "JSON object" not in text
-
-    def test_a_field_error_is_located(self) -> None:
-        text = StructuredOutput.unreadable_output_error(
-            _parse_error('{"messages": [{"message": "hi"}]}')
-        )
-
-        assert "- messages.0.recipient: Field required" in text
-        assert '{"message": "hi"}' not in text  # the raw output is already in context
 
 
 class TestCanRetry:
@@ -469,18 +432,24 @@ class TestInARealRun:
         assert len(retry_prompts) == 1
         assert [r.recipient for r in output.messages] == ["Expert"]
 
-    def test_a_split_reply_is_not_merged_and_is_told_nothing_was_sent(
+    def test_a_split_reply_is_not_merged_and_the_tool_says_it_is_discarded_whole(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Two objects in one output tool call's arguments are unreadable, not merged."""
+        """Two objects in one output tool call's arguments are unreadable, not merged.
+
+        The retry is pydantic-ai's own. What the model must do about it, resend every
+        message, is in the output tool's description, which it reads on every request.
+        """
         monkeypatch.setenv("OPENAI_API_KEY", "test-key")
         agent = _make_agent()
         react_agent = _react_agent(provider="openai", model_name="gpt-4o")
         agent._react_agent = react_agent  # type: ignore[attr-defined]
         retry_prompts: list[str] = []
+        descriptions: list[str | None] = []
         split = json.dumps(_messages("@Expert")) + json.dumps(_messages("@Human"))
 
         def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            descriptions.extend(tool.description for tool in info.output_tools)
             retry_prompts[:] = _retries(messages)
             if not retry_prompts:
                 return _output_call(info, "@Expert", "out-1", args=split)
@@ -493,9 +462,12 @@ class TestInARealRun:
             react_agent.close()
 
         assert len(retry_prompts) == 1
-        assert retry_prompts[0].startswith("Nothing was sent:")
         assert "Invalid JSON" in retry_prompts[0]
-        assert OUTPUT_TOOL_NAME in retry_prompts[0]
+        assert len(descriptions) == 2  # the first call and the retry both carry the rule
+        for description in descriptions:
+            assert description is not None
+            assert "cannot be read is discarded whole" in description
+            assert "Send every message again" in description
         routed = [call.args[0].name for call in agent.send.call_args_list]  # type: ignore[attr-defined]
         assert routed == ["@Expert"]
 

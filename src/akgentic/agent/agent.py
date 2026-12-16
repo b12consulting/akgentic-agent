@@ -136,7 +136,8 @@ class BaseAgent(Akgent[AgentConfig, AgentState]):
       notice before every model request. act() resets its run-local tracking.
     - RecipientCheckCapability: built unconditionally in _assemble_capabilities,
       second. Validates recipients inside the run against team_directory(). An
-      unreadable StructuredOutput is akgentic-llm's WordedRetryOutput's job.
+      unreadable StructuredOutput gets pydantic-ai's stock retry; its description says
+      such a call is discarded whole.
     - extra_capabilities(): the subclass override for pydantic-ai capabilities
       of your own. The framework prepends its own, so the list handed to the
       ReactAgent is always [mailbox, recipient_check, *extra_capabilities()].

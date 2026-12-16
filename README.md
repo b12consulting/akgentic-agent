@@ -238,7 +238,7 @@ class Request(BaseModel):
     message: str
     recipient: str   # "@MemberName" (existing actor) or "RoleName" (triggers hiring)
 
-class StructuredOutput(WordedRetryOutput):   # akgentic.llm
+class StructuredOutput(BaseModel):   # description: an unreadable call is discarded whole
     messages: list[Request] = []
 ```
 
@@ -284,7 +284,8 @@ is a reasonable reading of what it was handed.
 
 Since akgentic-llm serves every structured output as one call to its output tool
 (`final_result`), the answer is that one call. A reply that is not one readable object is retried
-with *Nothing was sent* (see below), and a second call in the same response is not delivered — so
+and discarded whole, as the `StructuredOutput` description says (see below), and a second call in
+the same response is not delivered — so
 the one-call sentence matters more now, not less.
 
 It lives in the field description rather than a system prompt because it is a property of the output
@@ -309,11 +310,11 @@ checked **inside the run**, not in the schema: `RecipientCheckCapability`
 (`akgentic.agent.recipients`) sends an output back with `ModelRetry` while it names a
 recipient nobody answers to, with the members and the hireable roles in the retry prompt. The
 hireable roles are the orchestrator's agent catalog cards marked `can_be_hired`, and only an agent
-whose command registry has `hire_member` can hire at all. `StructuredOutput` is an
-akgentic-llm `WordedRetryOutput`: nothing is merged and no repeated message is deduplicated. When an
-output cannot be read, its retry says *Nothing was sent* (`StructuredOutput.unreadable_output_error`)
-and asks for every message again in ONE call to the output tool. `_route_output()` then resolves
-what remains:
+whose command registry has `hire_member` can hire at all. Nothing is merged and no repeated
+message is deduplicated. An output that cannot be read gets pydantic-ai's own retry, and the
+`StructuredOutput` description, which the model reads as the output tool's, says such a call is
+discarded whole and every message must be sent again in one corrected call. `_route_output()`
+then resolves what remains:
 
 | Recipient format | Resolution |
 |---|---|

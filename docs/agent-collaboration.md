@@ -226,7 +226,7 @@ class Request(BaseModel):
     message: str    # Raw message text
     recipient: str  # "@MemberName" or "RoleName"
 
-class StructuredOutput(WordedRetryOutput):  # akgentic.llm
+class StructuredOutput(BaseModel):
     """Complete LLM response: zero or more directed messages."""
     messages: list[Request] = []
 ```
@@ -236,9 +236,8 @@ rendering methods `MailboxMessage` requires: `rendering()` (the prompt) and `ren
 (one summary line for the mailbox). Everything else (`id`, `parent_id`, `team_id`, `timestamp`,
 `sender`, `recipient`, `display_type`) is inherited from `akgentic-core`'s `Message`.
 
-`StructuredOutput` subclasses `WordedRetryOutput` so that an output that cannot be read is retried
-with *Nothing was sent* rather than pydantic-ai's stock retry — see
-[A reply that cannot be read](#a-reply-that-cannot-be-read).
+`StructuredOutput`'s description says that an output that cannot be read is discarded whole —
+see [A reply that cannot be read](#a-reply-that-cannot-be-read).
 
 The two `type` fields are the same protocol seen from both ends: `_route_output()` copies
 `request.message_type` straight onto the `AgentMessage.type` it sends, so the receiver reads the
@@ -777,28 +776,26 @@ reads its recipients — see `CustomAgent`.
 
 #### A reply that cannot be read
 
-The step before — turning the model's answer into a `StructuredOutput` at all — is guarded by
-akgentic-llm's `WordedRetryCapability`, which every `ReactAgent` mounts and which
-`StructuredOutput` opts into by subclassing `WordedRetryOutput`. Every route serves the answer as
+The step before is turning the model's answer into a `StructuredOutput` at all. Every route
+serves the answer as
 **one** call to akgentic-llm's output tool (`final_result`), holding **one** `"messages"` array.
 Nothing is merged: arguments holding two objects back to back (`{...}{...}`) do not parse, and a
 second `final_result` call in the same response is not delivered. The one-call contract is
 therefore stated in the schema the model reads (the `StructuredOutput` docstring and the
 `messages` field description).
 
-pydantic-ai's own retry names only the parse error. A model reads that as a format fix, keeps the
-messages it believes already went out, and resends only the rest — then tells the human it asked
-someone it never asked. The capability asks the schema for its retry instead, and
-`StructuredOutput.unreadable_output_error` says:
+When those arguments cannot be read, pydantic-ai's own retry sends the errors back. A model that
+took that for a format fix could keep the messages it believes already went out and resend only the
+rest. So the `StructuredOutput` description, which the model reads on every request as the output
+tool's description, says what an unreadable call means:
 
 ```
-Nothing was sent: your reply could not be read, so none of its messages reached anyone.
-- Invalid JSON: trailing characters at line 1 column 216
-Send every message of this turn again, as items of the "messages" array of ONE call to final_result.
+A call whose arguments cannot be read is discarded whole: none of its messages is sent.
+Send every message again in one corrected call.
 ```
 
-An output type that is not a `WordedRetryOutput` keeps pydantic-ai's retry; one that is but does
-not override `unreadable_output_error` gets akgentic-llm's generic wording.
+Measured on `gpt-6-luna` against a custom *Nothing was sent* retry message, this recovers every
+message as reliably (akgentic-llm ADR-027 D4).
 
 ### 4. The Command Registry
 
@@ -1376,7 +1373,7 @@ class Request(BaseModel):
 ### StructuredOutput
 
 ```python
-class StructuredOutput(WordedRetryOutput):
+class StructuredOutput(BaseModel):
     """Complete LLM response for one agent invocation.
 
     An empty list signals the agent is waiting for collaborators.
