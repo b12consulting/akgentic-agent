@@ -507,10 +507,12 @@ class TestInARealRun:
         agent = _make_agent()
         react_agent = _react_agent()
         calls = 0
+        retry_prompts: list[str] = []
 
         def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
             nonlocal calls
             calls += 1
+            retry_prompts[:] = _retries(messages)
             return _output_call(info, "Expert", f"out-{calls}")
 
         try:
@@ -522,6 +524,8 @@ class TestInARealRun:
             react_agent.close()
 
         assert calls == 2  # the answer, and one recipient retry
+        assert len(retry_prompts) == 1
+        assert "'Expert' has no '@'" in retry_prompts[0]
         assert [r.recipient for r in output.messages] == ["Expert"]
 
     def test_a_correction_in_the_tool_free_conclusion_is_the_output(
@@ -530,9 +534,11 @@ class TestInARealRun:
         monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
         agent = _make_agent()
         react_agent = _react_agent()
+        retry_prompts: list[str] = []
 
         def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-            if not _retries(messages):
+            retry_prompts[:] = _retries(messages)
+            if not retry_prompts:
                 return _output_call(info, "Expert", "out-1")
             return _output_call(info, "@Expert", "out-2")
 
@@ -544,4 +550,6 @@ class TestInARealRun:
         finally:
             react_agent.close()
 
+        assert len(retry_prompts) == 1
+        assert "'Expert' has no '@'" in retry_prompts[0]
         assert [r.recipient for r in output.messages] == ["@Expert"]
