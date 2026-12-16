@@ -284,9 +284,9 @@ is a reasonable reading of what it was handed.
 
 Since akgentic-llm serves every structured output as one call to its output tool
 (`final_result`), the answer is that one call. A reply that is not one readable object is retried
-and discarded whole, as the `StructuredOutput` description says (see below), and a second call in
-the same response is not delivered — so
-the one-call sentence matters more now, not less.
+and discarded whole, as the `StructuredOutput` description says (see below). Of two calls in the
+same response, only the first that can be read is delivered and the other's messages are lost
+(b12consulting/akgentic-llm#190) — so the one-call sentence matters more now, not less.
 
 It lives in the field description rather than a system prompt because it is a property of the output
 format: it travels with the JSON schema on every run, for every role, in every team — a prompt
@@ -322,7 +322,7 @@ then resolves what remains:
 | `RoleName` | `hire_member(role)` → create actor → send (skipped if the role cannot be hired) |
 
 A recipient is skipped only when the run could not afford a retry — output retries spent, or
-no request left, as in the tool-free conclusion.
+no request left, as on the second request of the tool-free conclusion, which allows two.
 
 These checks answer *"would this be delivered?"*, not *"may this agent contact that one?"*: any
 member can address any other member, and there is no per-role allow-list (`AgentCard` has no

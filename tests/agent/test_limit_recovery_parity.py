@@ -114,7 +114,7 @@ def _triage_output_args(recipient: str = REQUESTER, task: str = ANSWER) -> dict[
 
 
 def _answer(info: AgentInfo, payload: dict[str, Any]) -> ModelResponse:
-    """Return ``payload`` through the output tool a non-native provider uses."""
+    """Return ``payload`` through the output tool, which every route answers through."""
     return ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args=payload)])
 
 

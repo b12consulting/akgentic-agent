@@ -31,7 +31,7 @@ from pydantic_ai import ModelRetry
 from pydantic_ai.messages import (
     ModelMessage,
     ModelResponse,
-    RetryPromptPart,
+    RetryFeedbackPart,
     ToolCallPart,
     ToolReturnPart,
 )
@@ -337,12 +337,13 @@ def _retries(messages: list[ModelMessage]) -> list[str]:
     """Every retry the model has read so far, in history order.
 
     pydantic-ai sends a retry of an output tool call as that call's ``ToolReturnPart`` with
-    ``outcome == "retried"``, and any other retry as a ``RetryPromptPart``; both count.
+    ``outcome == "retried"``, and a retry that answers no tool call (a text answer) as a
+    ``RetryFeedbackPart``; both count.
     """
     texts: list[str] = []
     for message in messages:
         for part in message.parts:
-            if isinstance(part, RetryPromptPart):
+            if isinstance(part, RetryFeedbackPart):
                 texts.append(part.model_response())
             elif isinstance(part, ToolReturnPart) and part.outcome == "retried":
                 texts.append(part.model_response_str(wrap_if_error=False))
@@ -405,7 +406,7 @@ class TestInARealRun:
         assert routed_to.name == "@Expert"
 
     @_ROUTES
-    def test_with_no_retry_left_the_run_ends_and_routing_skips(
+    def test_with_no_retry_left_the_run_ends_with_the_message_unresolved(
         self, monkeypatch: pytest.MonkeyPatch, provider: str, model_name: str, key_env: str
     ) -> None:
         """A model that never corrects itself costs that message, never the turn."""

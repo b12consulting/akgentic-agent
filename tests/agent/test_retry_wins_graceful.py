@@ -8,14 +8,15 @@ actually does.
 The exposure
 ------------
 v2 added a retry-wins invariant to ``end_strategy="exhaustive"``, and it holds under
-``"graceful"`` too, which walks the calls in emission order. When a function tool
-produces a ``RetryPromptPart`` (from ``ModelRetry`` or arg-validation failure) in the
-same round as an *already-successful* output tool call, the output is suppressed and the
-run stays open for a further model turn. The pinned v1.107.0 baseline
-(``pydantic_ai/_agent_graph.py::process_tool_calls``) had no code path from a function
-tool's ``RetryPromptPart`` to an already-set ``final_result``; the output won immediately
-and the run ended on that turn. v2 moved this into ``pydantic_ai/_tool_execution.py``
-(``_ExhaustiveProcessor`` / ``_apply_retry_wins`` / ``_is_retry_wins_trigger``).
+``"graceful"`` too, which walks the calls in emission order. When a function tool's call
+is retried — its ``ToolReturnPart`` carries ``outcome == "retried"``, from ``ModelRetry`` or
+an arg-validation failure — in the same round as an *already-successful* output tool call,
+the output is suppressed and the run stays open for a further model turn. The pinned
+v1.107.0 baseline (``pydantic_ai/_agent_graph.py::process_tool_calls``) had no code path
+from a function tool's ``RetryPromptPart`` to an already-set ``final_result``; the output
+won immediately and the run ended on that turn. v2 moved this into
+``pydantic_ai/_tool_execution.py`` (``_ExhaustiveProcessor`` / ``_apply_retry_wins`` /
+``_is_retry_wins_trigger``).
 
 Those module and symbol names are navigation aids for a human reader only — nothing here
 asserts on them. The test asserts observable behaviour: how many times the model was
@@ -154,7 +155,7 @@ class TestRetryWinsUnderTheDefaultStrategy:
 
         # A plain tool that raises ModelRetry. Chosen over a full
         # ToolFactory(retry_exception=ModelRetry) wiring because the mechanism under test
-        # is pydantic-ai's *graph* reaction to a RetryPromptPart, not the tool's
+        # is pydantic-ai's *graph* reaction to a retried function-tool call, not the tool's
         # provenance — and TeamTool's hire path would drag in orchestrator plumbing that
         # has nothing to do with the invariant being pinned.
         @react_agent.pydantic_agent.tool_plain

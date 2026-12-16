@@ -779,8 +779,9 @@ reads its recipients — see `CustomAgent`.
 The step before is turning the model's answer into a `StructuredOutput` at all. Every route
 serves the answer as
 **one** call to akgentic-llm's output tool (`final_result`), holding **one** `"messages"` array.
-Nothing is merged: arguments holding two objects back to back (`{...}{...}`) do not parse, and a
-second `final_result` call in the same response is not delivered. The one-call contract is
+Nothing is merged: arguments holding two objects back to back (`{...}{...}`) do not parse. Of
+two `final_result` calls in the same response, only the first that can be read is delivered and
+the other's messages are lost (b12consulting/akgentic-llm#190). The one-call contract is
 therefore stated in the schema the model reads (the `StructuredOutput` docstring and the
 `messages` field description).
 
@@ -924,9 +925,9 @@ exists. That bound is only as real as the budget behind it: the default `AgentUs
 all-`None` and never blocks, so an agent left on the defaults breaches, concludes and breaches
 again indefinitely — see ❌ DON'T #3.
 
-An unreachable recipient in a conclusion is not sent back: the conclusion runs on a one-request
-budget, so the recipient check stands down, `get_team_member()` returns `None` and delivery is
-skipped rather than raising. That applies to a conclusion as much as to a
+An unreachable recipient in a conclusion is sent back at most once: the conclusion allows two
+requests, so the recipient check can spend the second on one retry. On that second request it
+stands down, `get_team_member()` returns `None` and delivery is skipped rather than raising. That applies to a conclusion as much as to a
 normal turn, which is why this document says the LLM **attempts** a conclusion — never that the
 requester is guaranteed a reply.
 
@@ -1374,15 +1375,16 @@ class Request(BaseModel):
 
 ```python
 class StructuredOutput(BaseModel):
-    """Complete LLM response for one agent invocation.
+    """Your whole reply for this turn: exactly one call to this tool, holding a "messages" array.
 
-    An empty list signals the agent is waiting for collaborators.
-    A non-empty list triggers message delivery for each entry.
-
-    Attributes:
-        messages: Zero or more directed messages.
+    A call whose arguments cannot be read is discarded whole: none of its messages is sent.
+    Send every message again in one corrected call.
     """
-    messages: list[Request] = []
+
+    messages: list[Request] = Field(
+        default_factory=list,
+        description="All messages you send this turn, as items of this one array. ...",
+    )
 ```
 
 ### AgentConfig
