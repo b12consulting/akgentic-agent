@@ -12,7 +12,8 @@ answers to can only be skipped. This module acts while the run is still open.
   shape mounts its own with a different recipient extractor.
 
 An unreadable ``StructuredOutput`` never reaches this check: pydantic-ai retries it, and the
-model's tool description says such a call is discarded whole, so it resends every message.
+output tool's description, which akgentic-llm opens with ``OUTPUT_TOOL_RULE`` for every output
+model, says such a call is discarded whole, so the model resends every message.
 
 The check stands down whenever the run could not honour a retry, and routing then skips
 what is still unreachable. It never fails a run that would otherwise succeed.

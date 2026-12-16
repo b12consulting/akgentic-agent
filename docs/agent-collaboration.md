@@ -236,7 +236,7 @@ rendering methods `MailboxMessage` requires: `rendering()` (the prompt) and `ren
 (one summary line for the mailbox). Everything else (`id`, `parent_id`, `team_id`, `timestamp`,
 `sender`, `recipient`, `display_type`) is inherited from `akgentic-core`'s `Message`.
 
-`StructuredOutput`'s description says that an output that cannot be read is discarded whole —
+The output tool's description says that an output that cannot be read is discarded whole —
 see [A reply that cannot be read](#a-reply-that-cannot-be-read).
 
 The two `type` fields are the same protocol seen from both ends: `_route_output()` copies
@@ -787,13 +787,18 @@ therefore stated in the schema the model reads (the `StructuredOutput` docstring
 
 When those arguments cannot be read, pydantic-ai's own retry sends the errors back. A model that
 took that for a format fix could keep the messages it believes already went out and resend only the
-rest. So the `StructuredOutput` description, which the model reads on every request as the output
-tool's description, says what an unreadable call means:
+rest. So the output tool's description, which the model reads on every request, says what an
+unreadable call means. akgentic-llm's `get_output_type` opens it with `OUTPUT_TOOL_RULE`, for every
+output model, and pydantic-ai appends the `StructuredOutput` docstring after it:
 
 ```
-A call whose arguments cannot be read is discarded whole: none of its messages is sent.
-Send every message again in one corrected call.
+A call to this tool whose arguments cannot be read is discarded whole: nothing in it is kept.
+Send everything again in one corrected call. Your whole reply for this turn: exactly one call to
+this tool, holding a "messages" array.
 ```
+
+The rule does not depend on the docstring, which a subclass does not inherit: a `StructuredOutput`
+subclass, or an agent of your own routing another output model, still carries it.
 
 Measured on `gpt-6-luna` against a custom *Nothing was sent* retry message, this recovers every
 message as reliably (akgentic-llm ADR-027 D4).
@@ -1375,11 +1380,7 @@ class Request(BaseModel):
 
 ```python
 class StructuredOutput(BaseModel):
-    """Your whole reply for this turn: exactly one call to this tool, holding a "messages" array.
-
-    A call whose arguments cannot be read is discarded whole: none of its messages is sent.
-    Send every message again in one corrected call.
-    """
+    """Your whole reply for this turn: exactly one call to this tool, holding a "messages" array."""
 
     messages: list[Request] = Field(
         default_factory=list,

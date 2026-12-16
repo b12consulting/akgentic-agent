@@ -22,6 +22,7 @@ from unittest.mock import MagicMock
 import pytest
 from akgentic.core import ActorAddress, AgentCard
 from akgentic.llm import (
+    OUTPUT_TOOL_RULE,
     ModelConfig,
     ReactAgent,
     ReactAgentConfig,
@@ -467,8 +468,8 @@ class TestInARealRun:
         assert len(descriptions) == 2  # the first call and the retry both carry the rule
         for description in descriptions:
             assert description is not None
-            assert "cannot be read is discarded whole" in description
-            assert "Send every message again" in description
+            assert description.startswith(OUTPUT_TOOL_RULE)  # akgentic-llm's, for every model
+            assert "exactly one call to this tool" in description  # StructuredOutput's own
         routed = [call.args[0].name for call in agent.send.call_args_list]  # type: ignore[attr-defined]
         assert routed == ["@Expert"]
 

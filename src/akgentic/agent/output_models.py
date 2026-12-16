@@ -69,11 +69,7 @@ class Request(BaseModel):
 
 
 class StructuredOutput(BaseModel):
-    """Your whole reply for this turn: exactly one call to this tool, holding a "messages" array.
-
-    A call whose arguments cannot be read is discarded whole: none of its messages is sent.
-    Send every message again in one corrected call.
-    """
+    """Your whole reply for this turn: exactly one call to this tool, holding a "messages" array."""
 
     messages: list[Request] = Field(
         default_factory=list,

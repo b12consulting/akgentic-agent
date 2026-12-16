@@ -238,7 +238,7 @@ class Request(BaseModel):
     message: str
     recipient: str   # "@MemberName" (existing actor) or "RoleName" (triggers hiring)
 
-class StructuredOutput(BaseModel):   # description: an unreadable call is discarded whole
+class StructuredOutput(BaseModel):   # one call, one "messages" array
     messages: list[Request] = []
 ```
 
@@ -284,7 +284,7 @@ is a reasonable reading of what it was handed.
 
 Since akgentic-llm serves every structured output as one call to its output tool
 (`final_result`), the answer is that one call. A reply that is not one readable object is retried
-and discarded whole, as the `StructuredOutput` description says (see below). Of two calls in the
+and discarded whole, as the output tool's description says (see below). Of two calls in the
 same response, only the first that can be read is delivered and the other's messages are lost
 (b12consulting/akgentic-llm#190) — so the one-call sentence matters more now, not less.
 
@@ -312,8 +312,9 @@ recipient nobody answers to, with the members and the hireable roles in the retr
 hireable roles are the orchestrator's agent catalog cards marked `can_be_hired`, and only an agent
 whose command registry has `hire_member` can hire at all. Nothing is merged and no repeated
 message is deduplicated. An output that cannot be read gets pydantic-ai's own retry, and the
-`StructuredOutput` description, which the model reads as the output tool's, says such a call is
-discarded whole and every message must be sent again in one corrected call. `_route_output()`
+output tool's description, which akgentic-llm opens with `OUTPUT_TOOL_RULE` for every output
+model, says such a call is discarded whole and everything must be sent again in one corrected
+call. `_route_output()`
 then resolves what remains:
 
 | Recipient format | Resolution |
