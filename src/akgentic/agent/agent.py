@@ -135,8 +135,10 @@ class BaseAgent(Akgent[AgentConfig, AgentState]):
       ReactAgent via capabilities= — the cancel check and the mid-run arrival
       notice before every model request. act() resets its run-local tracking.
     - RecipientCheckCapability: built unconditionally in _assemble_capabilities,
-      second. Validates recipients inside the run against team_directory(). A
-      split or unreadable StructuredOutput is akgentic-llm's MergeableOutput's job.
+      second. Validates recipients inside the run against team_directory(). An
+      unreadable StructuredOutput gets pydantic-ai's stock retry; the output tool's
+      description, opened by akgentic-llm's OUTPUT_TOOL_RULE, says such a call is
+      discarded whole.
     - extra_capabilities(): the subclass override for pydantic-ai capabilities
       of your own. The framework prepends its own, so the list handed to the
       ReactAgent is always [mailbox, recipient_check, *extra_capabilities()].
@@ -727,8 +729,8 @@ class BaseAgent(Akgent[AgentConfig, AgentState]):
         Delegates entirely to ReactAgent.run_sync(), which:
         - Manages context history via ContextManager
         - Enforces usage limits
-        - Wraps output_type with get_output_type() for provider-aware structured
-          output (NativeOutput for OpenAI/Anthropic, raw type otherwise)
+        - Wraps output_type with get_output_type() in an output tool call named
+          ``final_result``, on every route
         - Runs the full REACT loop (tools, retries, system prompts)
 
         Recipient validity is NOT constrained in the schema. The recipient check

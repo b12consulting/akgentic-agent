@@ -4,13 +4,9 @@ This module defines Pydantic models that enable agents to return structured resp
 in three distinct patterns:
 """
 
-from collections.abc import Sequence
-from typing import Literal, Self
+from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError
-
-from akgentic.llm import MergeableOutput
-from akgentic.llm.output import error_lines
+from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
 # Reply protocols
@@ -72,8 +68,8 @@ class Request(BaseModel):
     )
 
 
-class StructuredOutput(MergeableOutput):
-    """Your whole reply for this turn: exactly one JSON object holding a "messages" array."""
+class StructuredOutput(BaseModel):
+    """Your whole reply for this turn: exactly one call to this tool, holding a "messages" array."""
 
     messages: list[Request] = Field(
         default_factory=list,
@@ -82,35 +78,7 @@ class StructuredOutput(MergeableOutput):
             "channel: content that is not in a message here reaches nobody, including the human. "
             "To send several messages, add several items to this array — they are dispatched in "
             "parallel. Leave it empty only when you are waiting on someone and have nothing to "
-            'send. Your reply is exactly ONE JSON object with ONE "messages" array: never write '
-            "a second JSON object after it, and never one JSON object per message."
+            'send. Your reply is exactly ONE call to this tool with ONE "messages" array: never '
+            "call it a second time, and never make one call per message."
         ),
     )
-
-    @classmethod
-    def merge(cls, outputs: Sequence[Self]) -> Self:
-        """Every output's messages, in the order written, in one output; a repeat is sent once.
-
-        A split output restates its turn, so a ``(message_type, message, recipient)`` already
-        seen earlier in the merge is dropped, and its first occurrence keeps its place.
-        """
-        unique: dict[tuple[str, str, str], Request] = {}
-        for output in outputs:
-            for message in output.messages:
-                key = (message.message_type, message.message, message.recipient)
-                unique.setdefault(key, message)
-        return cls(messages=list(unique.values()))
-
-    @classmethod
-    def unreadable_output_error(cls, error: ValidationError) -> str:
-        """Say that nothing was sent, so the model resends every message, not only the rest."""
-        lines = [
-            "Nothing was sent: your reply could not be read, so none of its messages reached "
-            "anyone."
-        ]
-        lines += error_lines(error)
-        lines.append(
-            'Resend every message of this turn as items of ONE "messages" array, in exactly ONE '
-            "JSON object."
-        )
-        return "\n".join(lines)

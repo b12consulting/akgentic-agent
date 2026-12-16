@@ -238,7 +238,7 @@ class Request(BaseModel):
     message: str
     recipient: str   # "@MemberName" (existing actor) or "RoleName" (triggers hiring)
 
-class StructuredOutput(MergeableOutput):   # akgentic.llm
+class StructuredOutput(BaseModel):   # one call, one "messages" array
     messages: list[Request] = []
 ```
 
@@ -278,12 +278,15 @@ is a reasonable reading of what it was handed.
 
 ```python
 "To send several messages, add several items to this array — they are dispatched in "
-'parallel. [...] Your reply is exactly ONE JSON object with ONE "messages" array: never write '
-"a second JSON object after it, and never one JSON object per message."
+'parallel. [...] Your reply is exactly ONE call to this tool with ONE "messages" array: never '
+"call it a second time, and never make one call per message."
 ```
 
-and a reply that still arrives as several objects is merged by akgentic-llm's
-`MergeableOutputCapability` rather than rejected (see below).
+Since akgentic-llm serves every structured output as one call to its output tool
+(`final_result`), the answer is that one call. A reply that is not one readable object is retried
+and discarded whole, as the output tool's description says (see below). Of two calls in the
+same response, only the first that can be read is delivered and the other's messages are lost
+(b12consulting/akgentic-llm#190) — so the one-call sentence matters more now, not less.
 
 It lives in the field description rather than a system prompt because it is a property of the output
 format: it travels with the JSON schema on every run, for every role, in every team — a prompt
@@ -307,11 +310,12 @@ checked **inside the run**, not in the schema: `RecipientCheckCapability`
 (`akgentic.agent.recipients`) sends an output back with `ModelRetry` while it names a
 recipient nobody answers to, with the members and the hireable roles in the retry prompt. The
 hireable roles are the orchestrator's agent catalog cards marked `can_be_hired`, and only an agent
-whose command registry has `hire_member` can hire at all. `StructuredOutput` is an
-akgentic-llm `MergeableOutput`: an output the model wrote as several objects back to back is merged
-into one (`StructuredOutput.merge`, which sends a repeated message once), and when an output still
-cannot be read, its retry says *Nothing was sent* (`StructuredOutput.unreadable_output_error`) so
-the model resends every message. `_route_output()` then resolves what remains:
+whose command registry has `hire_member` can hire at all. Nothing is merged and no repeated
+message is deduplicated. An output that cannot be read gets pydantic-ai's own retry, and the
+output tool's description, which akgentic-llm opens with `OUTPUT_TOOL_RULE` for every output
+model, says such a call is discarded whole and everything must be sent again in one corrected
+call. `_route_output()`
+then resolves what remains:
 
 | Recipient format | Resolution |
 |---|---|
@@ -319,7 +323,7 @@ the model resends every message. `_route_output()` then resolves what remains:
 | `RoleName` | `hire_member(role)` → create actor → send (skipped if the role cannot be hired) |
 
 A recipient is skipped only when the run could not afford a retry — output retries spent, or
-no request left, as in the tool-free conclusion.
+no request left, as on the second request of the tool-free conclusion, which allows two.
 
 These checks answer *"would this be delivered?"*, not *"may this agent contact that one?"*: any
 member can address any other member, and there is no per-role allow-list (`AgentCard` has no
@@ -690,12 +694,13 @@ its 200 runs comes back with 20 left, not 200. Two consequences worth knowing:
 - `agent_request_limit` is consumed *before* the call executes, so a run that fails partway
   still counts against the lifetime budget.
 
-**A retrying tool now costs an extra model turn.** Under `end_strategy="exhaustive"` (the
-default), pydantic-ai v2 suppresses an output produced in the same round as a function tool
-that raised `ModelRetry`, and keeps the run open for another model turn. Since agents here
-routinely emit a `StructuredOutput` alongside a tool call, and tools raise `ModelRetry` by
-design, that second turn is charged to *both* tiers — so an agent near either budget can
-trip a limit on a turn that previously completed. Budget for it when sizing tight limits.
+**A retrying tool now costs an extra model turn.** Under `end_strategy="graceful"` (the
+default), as under `"exhaustive"`, pydantic-ai v2 suppresses an output produced in the same
+round as a function tool that raised `ModelRetry`, and keeps the run open for another model
+turn. Since agents here routinely emit a `StructuredOutput` alongside a tool call, and tools
+raise `ModelRetry` by design, that second turn is charged to *both* tiers — so an agent near
+either budget can trip a limit on a turn that previously completed. Budget for it when sizing
+tight limits.
 
 The two tiers raise **two distinct classes** — `RunUsageLimitError` for the run tier,
 `AgentUsageLimitError` for the agent tier — and both subclass the `UsageLimitError` that

@@ -16,12 +16,10 @@ stack, a real ``UsageLimitExceeded`` from pydantic-ai, a real recovery — with
 use, no ``MockReactAgent`` (which does not enforce the agent-lifetime budget, so anything
 counting runs against it passes while the real class fails).
 
-**Why ``google-gla``.** ``get_output_type`` (``akgentic/llm/providers.py``) wraps a structured
-output in ``NativeOutput`` for OpenAI/Anthropic and leaves the type raw for everyone else. On the
-raw path pydantic-ai asks for the output through an **output tool**, which a ``FunctionModel``
-stub can emit honestly as a ``ToolCallPart`` naming ``info.output_tools[0]``. The native path
-would require the stub to fabricate a provider-specific structured response, which is a fiction
-about the provider rather than a fact about the recovery. ``override(tools=[], toolsets=[])``
+**Why ``google-gla``.** Any route would do: ``get_output_type`` (``akgentic/llm/providers.py``)
+asks for a structured output through an **output tool** on every route, which a ``FunctionModel``
+stub can emit honestly as a ``ToolCallPart`` naming ``info.output_tools[0]``. ``google-gla`` is
+simply the route these specs were written on. ``override(tools=[], toolsets=[])``
 replaces only the *function* tools, so the conclusion still has its output tool — which is why a
 structured conclusion is expressible at all.
 
@@ -116,7 +114,7 @@ def _triage_output_args(recipient: str = REQUESTER, task: str = ANSWER) -> dict[
 
 
 def _answer(info: AgentInfo, payload: dict[str, Any]) -> ModelResponse:
-    """Return ``payload`` through the output tool a non-native provider uses."""
+    """Return ``payload`` through the output tool, which every route answers through."""
     return ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args=payload)])
 
 
