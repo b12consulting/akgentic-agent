@@ -131,6 +131,12 @@ def test_trailing_newline_of_the_description_is_stripped(team: _Team) -> None:
 def test_restore_keeps_the_saved_backstory(team: _Team) -> None:
     address = team.start_member("Braking system x Urban commute")
     saved = AgentState(backstory="A backstory saved before the description existed.")
+    # The started member carries the description line, so a restore that kept it
+    # (or rebuilt it from config) could not produce the saved text below.
+    assert team.capture.backstories[0] == (
+        "You are the braking engineer, who sizes the brakes."
+        "\n\nYour assignment in this team: Braking system x Urban commute"
+    )
 
     team.system.proxy_ask(address, BaseAgent).init_state(saved)
 

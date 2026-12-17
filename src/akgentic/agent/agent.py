@@ -196,7 +196,8 @@ class BaseAgent(Akgent[AgentConfig, AgentState]):
 
     System Prompts (all registered in on_start; ReactAgent registers none):
     - agent_backstory (from AgentState.backstory) — the rendered prompt, ended by
-      "Your assignment in this team: <description>" when config.description is set
+      "Your assignment in this team: <description>" when config.description is
+      non-blank (a whitespace-only description adds nothing)
     - current_date
     - whatever ToolFactory.get_system_prompts() yields — nothing on a default
       card set: the roster, role profiles, planning and knowledge-graph
