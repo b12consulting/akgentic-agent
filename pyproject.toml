@@ -1,6 +1,6 @@
 [project]
 name = "akgentic-agent"
-version = "1.9.0"
+version = "1.10.0"
 description = "Collaborative agent patterns for the Akgentic framework"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -34,9 +34,9 @@ dependencies = [
     # the mailbox's arrival notice is never left queued when a run ends. The run
     # path and its specs are written against that delivery.
     "pydantic-ai-slim>=2.58,<3",
-    "akgentic-core>=1.5.15",
+    "akgentic-core>=1.6.0",
     "akgentic-llm>=2.6.1",
-    "akgentic-tool>=1.13.0",
+    "akgentic-tool>=1.14.0",
 ]
 
 [project.optional-dependencies]
