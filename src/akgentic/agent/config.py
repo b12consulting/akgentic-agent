@@ -218,15 +218,18 @@ class AgentConfig(BaseConfig):
 class AgentState(BaseState):
     """Runtime state for team agents.
 
-    Stores the agent's backstory (resolved from config prompt) and
-    maintains state change notifications for observers.
+    Stores the agent's backstory (resolved from config prompt, ended by the
+    member's description when it has one) and maintains state change
+    notifications for observers.
 
     Carrying ``tool_state`` is also what makes this model satisfy the tool
     layer's ``ToolStateCarrier`` protocol — structurally, with no method, no
     property and no import edge beyond the field's own type.
 
     Attributes:
-        backstory: Resolved backstory/system prompt from config
+        backstory: Resolved backstory/system prompt from config: the rendered
+            prompt, ended by "Your assignment in this team: <description>" when
+            ``config.description`` is non-empty after stripping
         tool_state: The tool layer's persistent per-agent slot — context-update
             baselines and the block counter. It is a **cache, never a record**:
             the message history is the record, so a lost or stale slot can only
