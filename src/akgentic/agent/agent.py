@@ -190,12 +190,14 @@ class BaseAgent(Akgent[AgentConfig, AgentState]):
       carrying message_type, message and recipient. An empty list = no delegation.
 
     Tools exposed to LLM (via ToolFactory.get_tools()):
-    - hire_members(roles: list[str]) → str
+    - hire_members(members: list[MemberHire]) → str
     - fire_members(names: list[str]) → str
     - Additional tools from config.tools ToolCards
 
     System Prompts (all registered in on_start; ReactAgent registers none):
-    - agent_backstory (from AgentState.backstory)
+    - agent_backstory (from AgentState.backstory) — the rendered prompt, ended by
+      "Your assignment in this team: <description>" when config.description is
+      non-blank (a whitespace-only description adds nothing)
     - current_date
     - whatever ToolFactory.get_system_prompts() yields — nothing on a default
       card set: the roster, role profiles, planning and knowledge-graph
@@ -276,7 +278,7 @@ class BaseAgent(Akgent[AgentConfig, AgentState]):
         self.orchestrator_proxy_ask = self.proxy_ask(self._orchestrator, Orchestrator)
 
         # ── State ───────────────────────────────────────────────────────────────
-        self.state = AgentState(backstory=self.config.prompt.render()).observer(self)
+        self.state = AgentState(backstory=self._backstory()).observer(self)
 
         # ── Add TeamTool and MailboxTool automatically (without mutating config) ──
         # Both intrinsic cards are hardcoded in akgentic-agent package; a card
@@ -405,6 +407,18 @@ class BaseAgent(Akgent[AgentConfig, AgentState]):
             accepted — ``AgentCapability`` is the union of the two.
         """
         return []
+
+    def _backstory(self) -> str:
+        """The rendered prompt, ended by the member's own description when it has one.
+
+        Byte-identical to ``prompt.render()`` for an undescribed member, so its
+        system prompt and its prompt cache do not change.
+        """
+        backstory = self.config.prompt.render()
+        description = self.config.description.strip()
+        if description:
+            backstory = f"{backstory}\n\nYour assignment in this team: {description}"
+        return backstory
 
     def _assemble_capabilities(self, mailbox_card: MailboxTool) -> list[AgentCapability[Any]]:
         """Build the run's capability stack: the framework's own, then the subclass's.

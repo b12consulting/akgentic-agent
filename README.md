@@ -603,7 +603,7 @@ Extends `BaseConfig` from `akgentic-core`:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `prompt` | `PromptTemplate` | `PromptTemplate()` | Agent backstory rendered into `AgentState.backstory` and injected as LLM system prompt |
+| `prompt` | `PromptTemplate` | `PromptTemplate()` | Agent backstory rendered into `AgentState.backstory` (ended by `Your assignment in this team: <description>` when the inherited `BaseConfig.description` is non-blank) and injected as LLM system prompt |
 | `model_cfg` | `ModelConfig` | `ModelConfig()` | LLM provider, model name, API settings. Accepts `ModelConfig \| list[ModelConfig]` **at the input boundary only** — see [The model roster](#the-model-roster) |
 | `model_roster` | `list[ModelConfig]` | `[]` | The full declared roster, in declaration order, including the active entry. Empty means a single-model agent, for which switching is unavailable |
 | `runtime_cfg` | `RuntimeConfig` | `RuntimeConfig()` | Retries, tool-call end strategy, parallel tools, HTTP client settings |
@@ -787,7 +787,7 @@ Runtime state extending `BaseState`:
 
 | Field | Type | Description |
 |---|---|---|
-| `backstory` | `str` | `config.prompt` rendered at `on_start()`, injected as LLM system context on every call |
+| `backstory` | `str` | `config.prompt` rendered at `on_start()`, ended by `Your assignment in this team: <description>` when `config.description` is non-blank, injected as LLM system context on every call |
 | `tool_state` | `ToolState` | The tool layer's persistent per-agent slot — context-update baselines, the block counter, and `active_model`. See [Context updates](#context-updates) and [Runtime Model Switching](#runtime-model-switching) |
 
 `tool_state` carries **three** things, and they are harmless to lose for two different reasons:
