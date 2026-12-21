@@ -37,16 +37,14 @@ REPLY_PROTOCOLS: dict[str, str] = {
 }
 
 
+MessageType = Literal["request", "response", "notification", "instruction", "acknowledgment"]
+"""The kinds of message a team member sends — one per key of ``REPLY_PROTOCOLS``."""
+
+
 class Request(BaseModel):
     """A message directed to a specific team member or role."""
 
-    message_type: Literal[
-        "request",
-        "response",
-        "notification",
-        "instruction",
-        "acknowledgment",
-    ] = Field(
+    message_type: MessageType = Field(
         ...,
         description="Choose based on intent: "
         "'request' = ask recipient to perform a task and reply to you with the result; "
