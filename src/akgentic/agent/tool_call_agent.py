@@ -33,6 +33,7 @@ from pydantic_ai import ModelRetry, RunContext
 from akgentic.agent.agent import BaseAgent
 from akgentic.agent.messages import AgentMessage
 from akgentic.agent.output_models import MessageType
+from akgentic.agent.recipients import can_retry
 from akgentic.agent.utils import resolve_recipient
 from akgentic.core import ActorAddress
 from akgentic.core.utils.serializer import SerializableBaseModel
@@ -132,9 +133,17 @@ def send_message(
         Whom the message was delivered to.
 
     Raises:
-        ModelRetry: When nobody answers to ``recipient``. Nothing was sent.
+        ModelRetry: When nobody answers to ``recipient`` and the run can still retry.
+            Nothing was sent. With the retries spent, the same correction is returned
+            instead: a ``ModelRetry`` then would end the run in
+            ``UnexpectedModelBehavior``, losing its summary after earlier sends left.
     """
-    return ctx.deps.deliver(recipient, message, message_type)
+    try:
+        return ctx.deps.deliver(recipient, message, message_type)
+    except ModelRetry as retry:
+        if can_retry(ctx):
+            raise
+        return retry.message
 
 
 class ToolCallAgent(BaseAgent):
@@ -165,7 +174,7 @@ class ToolCallAgent(BaseAgent):
         directory = self.team_directory()
         if not directory.reaches(recipient):
             raise ModelRetry(directory.correction([recipient]))
-        member: ActorAddress | None = resolve_recipient(self, recipient)
+        member = resolve_recipient(self, recipient)
         if member is None:
             return f"Not delivered: nobody answers to {recipient}."
         self.send(member, AgentMessage(content=message, type=message_type, recipient=member))

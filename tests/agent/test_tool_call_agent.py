@@ -6,6 +6,7 @@ reaching the model, and the run's output being the summary — belongs to that g
 """
 
 import uuid
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -131,7 +132,35 @@ class _Script:
         return _finish(info, "Asked @Expert what x is.", "Goal: find x. Waiting on @Expert.")
 
 
-def _run(agent: ToolCallAgent, script: _Script, monkeypatch: pytest.MonkeyPatch) -> None:
+class _StubbornScript:
+    """Scripted model: names an unreachable recipient until a send comes back as a result."""
+
+    def __init__(self) -> None:
+        self.retries = 0
+        self.returned: list[str] = []
+
+    def __call__(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        parts = messages[-1].parts
+        # A retry is a RetryPromptPart, or a ToolReturnPart carrying ``retry``, by version.
+        self.retries += sum(
+            isinstance(part, RetryPromptPart)
+            or (isinstance(part, ToolReturnPart) and part.retry is not None)
+            for part in parts
+        )
+        self.returned = [
+            part.model_response_str()
+            for part in parts
+            if isinstance(part, ToolReturnPart) and part.retry is None
+        ]
+        if self.returned or self.retries > 10:
+            return _finish(info, "Could not reach Expert.", "Goal: find x. Nobody reached.")
+        return _send("Expert", f"call-{self.retries}")
+
+
+ScriptedModel = Callable[[list[ModelMessage], AgentInfo], ModelResponse]
+
+
+def _run(agent: ToolCallAgent, script: ScriptedModel, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
     monkeypatch.setattr("akgentic.agent.tool_call_agent.sleep", lambda _: None)
     react_agent = _react_agent()
@@ -170,6 +199,22 @@ class TestInARealRun:
         assert "'Expert' has no '@'" in script.feedback[0]
         assert "Delivered to @Expert." in script.feedback[1]
         assert agent.send.call_count == 1  # type: ignore[attr-defined]
+
+    def test_with_the_retries_spent_the_correction_is_returned_and_the_run_still_ends(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        agent = _make_agent()
+        script = _StubbornScript()
+
+        _run(agent, script, monkeypatch)
+
+        assert script.retries == 3  # RuntimeConfig(retries=3): every retry was honoured
+        (returned,) = script.returned
+        assert returned.startswith("Nothing was sent.")
+        assert "'Expert' has no '@'" in returned
+        agent.send.assert_not_called()  # type: ignore[attr-defined]
+        (event,) = agent.notify_event.call_args[0]  # type: ignore[attr-defined]
+        assert event.run_summary == "Could not reach Expert."
 
     def test_the_run_ends_with_its_summary_published_as_an_event(
         self, monkeypatch: pytest.MonkeyPatch
@@ -244,3 +289,31 @@ class TestDeliver:
         member, sent = agent.send.call_args[0]  # type: ignore[attr-defined]
         assert member.name == "@Human"
         assert sent.type == "response"
+
+    def test_a_listed_member_that_no_longer_resolves_is_reported_and_nothing_leaves(
+        self,
+    ) -> None:
+        agent = _make_agent()
+        agent.get_team_member = MagicMock(return_value=None)  # type: ignore[method-assign]
+
+        result = agent.deliver("@Expert", "x is 4", "response")
+
+        assert result == "Not delivered: nobody answers to @Expert."
+        agent.send.assert_not_called()  # type: ignore[attr-defined]
+
+
+class TestOnStart:
+    def test_on_start_mounts_send_message_on_the_react_agent(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        agent: ToolCallAgent = object.__new__(ToolCallAgent)
+        react_agent = MagicMock()
+
+        def base_on_start(self: BaseAgent) -> None:
+            self._react_agent = react_agent
+
+        monkeypatch.setattr(BaseAgent, "on_start", base_on_start)
+
+        agent.on_start()
+
+        react_agent.tool.assert_called_once_with(send_message)
